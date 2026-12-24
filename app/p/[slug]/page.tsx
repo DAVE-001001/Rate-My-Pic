@@ -12,9 +12,7 @@ function getAdminClient() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!url || !key) {
-    throw new Error(
-      "Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY."
-    );
+    throw new Error("Missing Supabase production environment variables.");
   }
 
   return createSupabaseClient(url, key, {
@@ -29,11 +27,10 @@ async function getPhoto(slug: string) {
   try {
     const sb = getAdminClient();
 
-    const { data, error } = await sb
+    // Fetch the photo without joining profiles.
+    const { data: photo, error } = await sb
       .from("photos")
-      .select(
-        "id,image_url,caption,slug,user_id,profiles(display_name,username)"
-      )
+      .select("id,image_url,caption,slug,user_id")
       .eq("slug", slug)
       .maybeSingle();
 
@@ -42,12 +39,26 @@ async function getPhoto(slug: string) {
       return null;
     }
 
-    if (!data) {
+    if (!photo) {
       console.error("PHOTO SLUG NOT FOUND:", slug);
       return null;
     }
 
-    return data;
+    // Fetch the owner's profile separately.
+    const { data: profile, error: profileError } = await sb
+      .from("profiles")
+      .select("display_name,username")
+      .eq("id", photo.user_id)
+      .maybeSingle();
+
+    if (profileError) {
+      console.error("PHOTO OWNER PROFILE ERROR:", profileError.message);
+    }
+
+    return {
+      ...photo,
+      profiles: profile,
+    };
   } catch (error) {
     console.error("PHOTO PAGE ERROR:", error);
     return null;
@@ -90,10 +101,10 @@ export async function generateMetadata({ params }: Props) {
   }
 
   const { count, average } = await getRatingSummary(photo.id);
-  const owner = (photo.profiles as any)?.display_name || "A member";
+  const owner = photo.profiles?.display_name || "A member";
 
   const description = count
-    ? `${owner}'s photo has an average rating of ${average.toFixed(1)}/10 from ${count} ${count === 1 ? "person" : "people"}. View the photo and rate it on Rate My Pic.`
+    ? `${owner}'s photo has an average rating of ${average.toFixed(1)}/10 from ${count} ${count === 1 ? "person" : "people"}. View and rate this photo on Rate My Pic.`
     : `${owner} shared a photo on Rate My Pic. Be the first to rate it!`;
 
   return {
@@ -135,8 +146,7 @@ export default async function PhotoPage({ params }: Props) {
           <div className="panel">
             <h1>Picture unavailable</h1>
             <p className="muted">
-              We could not load this picture. Please check the link or try
-              again later.
+              We could not load this picture. Please check the link or try again later.
             </p>
             <Link className="btn btn-primary" href="/">
               Go home
@@ -154,7 +164,7 @@ export default async function PhotoPage({ params }: Props) {
     data: { user },
   } = await sessionClient.auth.getUser();
 
-  const owner = (photo.profiles as any)?.display_name || "A member";
+  const owner = photo.profiles?.display_name || "A member";
 
   return (
     <main className="shell">
@@ -216,8 +226,7 @@ export default async function PhotoPage({ params }: Props) {
               marginTop: 20,
             }}
           >
-            Individual voter names and scores are only visible to the photo
-            owner.
+            Individual voter names and scores are only visible to the photo owner.
           </p>
         </div>
       </div>
