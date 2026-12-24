@@ -1,5 +1,33 @@
-import Link from "next/link";import {createClient} from "@/lib/supabase/server";
-export default async function Admin(){const sb=await createClient();const {data:{user}}=await sb.auth.getUser();if(!user)return <main className="shell"><div className="panel"><h1>Admin access</h1><p className="muted">Log in with your admin account to continue.</p><Link className="btn btn-primary" href="/login">Log in</Link></div></main>;
-const {data:profile}=await sb.from("profiles").select("role").eq("id",user.id).single();if(profile?.role!=="admin")return <main className="shell"><div className="panel"><h1>Access denied</h1><p className="muted">This account does not have administrator permissions.</p><Link href="/dashboard">Back to dashboard</Link></div></main>;
-const [{count:users},{count:photos},{count:ratings}] = await Promise.all([sb.from("profiles").select("*",{count:"exact",head:true}),sb.from("photos").select("*",{count:"exact",head:true}),sb.from("ratings").select("*",{count:"exact",head:true})]);
-return <main className="shell"><div className="container"><nav className="nav"><Link className="logo" href="/">RATE<span>MY</span>PIC.</Link><span className="pill">ADMIN</span></nav><section className="section"><span className="eyebrow">ADMIN OVERVIEW</span><h1 style={{fontSize:40}}>Platform dashboard</h1><p className="muted">A simple overview of your community.</p><div className="cards">{[{label:"Registered users",value:users??0},{label:"Uploaded pictures",value:photos??0},{label:"Ratings submitted",value:ratings??0}].map(x=><div className="card" key={x.label}><p className="muted">{x.label}</p><div className="score">{x.value}</div></div>)}</div><div className="card" style={{marginTop:22}}><h3>Admin tools</h3><p className="muted">User roles and content are protected by database policies. Manage admin access through the SQL setup instructions.</p></div></section></div></main>}
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import AdminPanel from "./panel";
+
+export const dynamic = "force-dynamic";
+
+export default async function AdminPage() {
+  const sb = await createClient();
+  const { data: { user } } = await sb.auth.getUser();
+
+  if (!user) redirect("/login");
+
+  const { data: profile } = await sb
+    .from("profiles")
+    .select("role, account_status, display_name")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (profile?.role !== "admin" || profile.account_status !== "active") {
+    return (
+      <main className="shell">
+        <div className="panel">
+          <h1>Access denied</h1>
+          <p className="muted">This account does not have active administrator permissions.</p>
+          <Link className="btn btn-primary" href="/dashboard">Back to dashboard</Link>
+        </div>
+      </main>
+    );
+  }
+
+  return <AdminPanel adminName={profile.display_name || user.email || "Administrator"} />;
+}

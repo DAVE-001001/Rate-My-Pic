@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -64,14 +63,36 @@ export default function AuthForm({
           "Account created. If email confirmation is enabled, confirm your email, then log in."
         );
       } else {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data, error } = await supabase.auth.signInWithPassword({
           email,
           password,
         });
 
         if (error) throw error;
 
-        router.push("/dashboard");
+        if (!data.user) {
+          throw new Error("Unable to identify your account.");
+        }
+
+        const { data: profile, error: profileError } = await supabase
+          .from("profiles")
+          .select("role")
+          .eq("id", data.user.id)
+          .single();
+
+        if (profileError || !profile) {
+          await supabase.auth.signOut();
+          throw new Error(
+            "Your account profile could not be verified. Please contact the administrator."
+          );
+        }
+
+        if (profile.role === "admin") {
+          router.replace("/admin");
+        } else {
+          router.replace("/dashboard");
+        }
+
         router.refresh();
       }
     } catch (err) {
@@ -132,7 +153,6 @@ export default function AuthForm({
 
           <label className="field">
             Password
-
             <div style={{ position: "relative" }}>
               <input
                 required
@@ -155,14 +175,10 @@ export default function AuthForm({
                   setShowPassword((current) => !current)
                 }
                 aria-label={
-                  showPassword
-                    ? "Hide password"
-                    : "Show password"
+                  showPassword ? "Hide password" : "Show password"
                 }
                 title={
-                  showPassword
-                    ? "Hide password"
-                    : "Show password"
+                  showPassword ? "Hide password" : "Show password"
                 }
                 style={{
                   position: "absolute",
@@ -221,9 +237,7 @@ export default function AuthForm({
             </p>
           )}
 
-          {error && (
-            <div className="notice">{error}</div>
-          )}
+          {error && <div className="notice">{error}</div>}
 
           <button
             disabled={busy}
@@ -237,10 +251,7 @@ export default function AuthForm({
           </button>
         </form>
 
-        <p
-          className="muted"
-          style={{ marginTop: 20, fontSize: 13 }}
-        >
+        <p className="muted" style={{ marginTop: 20, fontSize: 13 }}>
           {mode === "login"
             ? "New here? "
             : "Already have an account? "}
@@ -249,13 +260,10 @@ export default function AuthForm({
             href={mode === "login" ? "/signup" : "/login"}
             style={{ color: "#c9adff" }}
           >
-            {mode === "login"
-              ? "Create an account"
-              : "Log in"}
+            {mode === "login" ? "Create an account" : "Log in"}
           </Link>
         </p>
       </div>
     </main>
   );
 }
-
