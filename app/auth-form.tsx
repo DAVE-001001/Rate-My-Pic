@@ -38,6 +38,12 @@ export default function AuthForm({
 
         if (error) throw error;
 
+        if (!data.user || !data.session) {
+          throw new Error(
+            "Account creation did not start a session. Please ensure email confirmation is disabled in Supabase."
+          );
+        }
+
         if (data.user) {
           const username =
             name
@@ -59,9 +65,9 @@ export default function AuthForm({
           if (profileError) throw profileError;
         }
 
-        setError(
-          "Account created. If email confirmation is enabled, confirm your email, then log in."
-        );
+        router.replace("/dashboard");
+        router.refresh();
+        return;
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
           email,
