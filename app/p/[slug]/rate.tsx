@@ -1,0 +1,8 @@
+"use client";
+import {useState} from "react";import Link from "next/link";import {createClient} from "@/lib/supabase/client";import {useRouter} from "next/navigation";
+export default function RatePhoto({photoId,ownerId,signedIn}:{photoId:string,ownerId:string,signedIn:boolean}){
+ const [score,setScore]=useState(0);const [message,setMessage]=useState("");const [busy,setBusy]=useState(false);const router=useRouter();
+ async function vote(){if(!score)return;setBusy(true);setMessage("");try{const sb=createClient();const {data:{user}}=await sb.auth.getUser();if(!user)throw new Error("Please log in to rate this picture.");if(user.id===ownerId)throw new Error("You cannot rate your own picture.");const {error}=await sb.from("ratings").upsert({photo_id:photoId,rater_id:user.id,score},{onConflict:"photo_id,rater_id"});if(error)throw error;setMessage("Your rating has been submitted!");router.refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not submit rating.");}finally{setBusy(false);}}
+ if(!signedIn)return <div><p className="muted" style={{textAlign:"center"}}>Sign in to rate this picture.</p><Link className="btn btn-primary full" href="/login">Log in to rate</Link></div>;
+ return <div><h3 style={{textAlign:"center"}}>How would you rate this picture?</h3><div className="rategrid" style={{margin:"16px 0"}}>{Array.from({length:10},(_,i)=>i+1).map(n=><button key={n} className={`rate ${score===n?"selected":""}`} onClick={()=>setScore(n)}>{n}</button>)}</div><button className="btn btn-primary full" disabled={!score||busy} onClick={vote}>{busy?"Submitting…":"Submit rating"}</button>{message&&<div className="notice">{message}</div>}</div>;
+}
