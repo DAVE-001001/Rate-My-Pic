@@ -372,16 +372,59 @@ export default function DashboardClient({
                     >
                       <button
                         className="btn btn-primary"
-                        onClick={() => {
-                          if (navigator.share) {
-                            navigator.share({
-                             title: "My Rate My Pic Results",
-text: `My picture has an average rating of ${count ? score.toFixed(1) : "No ratings yet"}/10 from ${count} ${count === 1 ? "person" : "people"}! Check out my results.`,
-url,
-                            }).catch(() => {});
-                          } else {
-                            navigator.clipboard.writeText(url);
-                            setMsg("Picture link copied.");
+                        onClick={async () => {
+                          try {
+                            setMsg("Preparing your picture...");
+
+                            const response = await fetch(p.image_url);
+                            if (!response.ok) {
+                              throw new Error("Could not download your picture.");
+                            }
+
+                            const blob = await response.blob();
+                            const extension =
+                              blob.type.includes("png") ? "png" :
+                              blob.type.includes("webp") ? "webp" : "jpg";
+
+                            const file = new File(
+                              [blob],
+                              `rate-my-pic-${p.slug}.${extension}`,
+                              { type: blob.type || "image/jpeg" }
+                            );
+
+                            const shareText =
+                              `My picture scored ${count ? score.toFixed(1) : "No ratings yet"}/10 from ${count} ${count === 1 ? "person" : "people"} on Rate My Pic!`;
+
+                            if (
+                              navigator.share &&
+                              navigator.canShare &&
+                              navigator.canShare({ files: [file] })
+                            ) {
+                              await navigator.share({
+                                title: "My Rate My Pic Results",
+                                text: shareText,
+                                files: [file],
+                              });
+                              setMsg("Picture shared successfully.");
+                            } else {
+                              const objectUrl = URL.createObjectURL(blob);
+                              const link = document.createElement("a");
+                              link.href = objectUrl;
+                              link.download = file.name;
+                              document.body.appendChild(link);
+                              link.click();
+                              link.remove();
+
+                              setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+                              setMsg("Picture downloaded. Open WhatsApp and attach it to your Status.");
+                            }
+                          } catch (error) {
+                            if (error instanceof Error && error.name === "AbortError") {
+                              setMsg("Sharing cancelled.");
+                            } else {
+                              console.error("IMAGE SHARE ERROR:", error);
+                              setMsg("Could not share the image. Please try again.");
+                            }
                           }
                         }}
                       >
