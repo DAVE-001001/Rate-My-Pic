@@ -1,4 +1,4 @@
-
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import RatePhoto from "./rate";
@@ -7,16 +7,74 @@ type Props = {
   params: Promise<{ slug: string }>;
 };
 
+function getAdminClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!url || !key) {
+    throw new Error(
+      "Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY."
+    );
+  }
+
+  return createSupabaseClient(url, key, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+}
+
 async function getPhoto(slug: string) {
-  const sb = await createClient();
+  try {
+    const sb = getAdminClient();
 
-  const { data: photo } = await sb
-    .from("photos")
-    .select("id,image_url,caption,slug,user_id,profiles(display_name,username)")
-    .eq("slug", slug)
-    .single();
+    const { data, error } = await sb
+      .from("photos")
+      .select(
+        "id,image_url,caption,slug,user_id,profiles(display_name,username)"
+      )
+      .eq("slug", slug)
+      .maybeSingle();
 
-  return photo;
+    if (error) {
+      console.error("PUBLIC PHOTO LOOKUP ERROR:", error.message);
+      return null;
+    }
+
+    if (!data) {
+      console.error("PHOTO SLUG NOT FOUND:", slug);
+      return null;
+    }
+
+    return data;
+  } catch (error) {
+    console.error("PHOTO PAGE ERROR:", error);
+    return null;
+  }
+}
+
+async function getRatingSummary(photoId: string) {
+  try {
+    const sb = getAdminClient();
+
+    const { data, error } = await sb.rpc("get_photo_rating_summary", {
+      photo_uuid: photoId,
+    });
+
+    if (error) {
+      console.error("PHOTO RATING SUMMARY ERROR:", error.message);
+      return { count: 0, average: 0 };
+    }
+
+    return {
+      count: Number(data?.[0]?.rating_count || 0),
+      average: Number(data?.[0]?.average_score || 0),
+    };
+  } catch (error) {
+    console.error("RATING SUMMARY ERROR:", error);
+    return { count: 0, average: 0 };
+  }
 }
 
 export async function generateMetadata({ params }: Props) {
@@ -24,71 +82,77 @@ export async function generateMetadata({ params }: Props) {
   const photo = await getPhoto(slug);
 
   if (!photo) {
-    return { title: "Photo not found | Rate My Pic" };
+    return {
+      title: "Photo unavailable | Rate My Pic",
+      description: "This photo could not be found on Rate My Pic.",
+      robots: { index: false, follow: false },
+    };
   }
 
-  const sb = await createClient();
-  const { data: summary } = await sb.rpc("get_photo_rating_summary", {
-    photo_uuid: photo.id,
-  });
-
-  const count = Number(summary?.[0]?.rating_count || 0);
-  const average = Number(summary?.[0]?.average_score || 0);
+  const { count, average } = await getRatingSummary(photo.id);
   const owner = (photo.profiles as any)?.display_name || "A member";
 
   const description = count
-    ? `${owner}'s photo has an average rating of ${average.toFixed(1)}/10 from ${count} ${count === 1 ? "person" : "people"}. See the results and rate it!`
+    ? `${owner}'s photo has an average rating of ${average.toFixed(1)}/10 from ${count} ${count === 1 ? "person" : "people"}. View the photo and rate it on Rate My Pic.`
     : `${owner} shared a photo on Rate My Pic. Be the first to rate it!`;
 
   return {
     title: `${owner}'s Photo Rating | Rate My Pic`,
     description,
     openGraph: {
-      title: `${owner}'s Photo Rating`,
+      title: `${owner}'s Photo Rating | Rate My Pic`,
       description,
-      images: [{ url: photo.image_url }],
-      type: "website",
+      url: `https://rate-my-pic.vercel.app/p/${slug}`,
+      siteName: "Rate My Pic",
+      images: [
+        {
+          url: photo.image_url,
+          alt: `${owner}'s photo on Rate My Pic`,
+        },
+      ],
+      type: "website" as const,
     },
     twitter: {
-      card: "summary_large_image",
-      title: `${owner}'s Photo Rating`,
+      card: "summary_large_image" as const,
+      title: `${owner}'s Photo Rating | Rate My Pic`,
       description,
       images: [photo.image_url],
     },
   };
 }
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export default async function PhotoPage({ params }: Props) {
   const { slug } = await params;
-  const sb = await createClient();
-
-  const { data: photo } = await sb
-    .from("photos")
-    .select("id,image_url,caption,slug,user_id,profiles(display_name,username)")
-    .eq("slug", slug)
-    .single();
+  const photo = await getPhoto(slug);
 
   if (!photo) {
     return (
       <main className="shell">
-        <div className="panel">
-          <h1>Picture not found</h1>
-          <Link href="/">Go home</Link>
+        <div className="container">
+          <div className="panel">
+            <h1>Picture unavailable</h1>
+            <p className="muted">
+              We could not load this picture. Please check the link or try
+              again later.
+            </p>
+            <Link className="btn btn-primary" href="/">
+              Go home
+            </Link>
+          </div>
         </div>
       </main>
     );
   }
 
-  const { data: summary } = await sb.rpc("get_photo_rating_summary", {
-    photo_uuid: photo.id,
-  });
+  const { count, average } = await getRatingSummary(photo.id);
 
-  const count = Number(summary?.[0]?.rating_count || 0);
-  const average = Number(summary?.[0]?.average_score || 0);
-
+  const sessionClient = await createClient();
   const {
     data: { user },
-  } = await sb.auth.getUser();
+  } = await sessionClient.auth.getUser();
 
   const owner = (photo.profiles as any)?.display_name || "A member";
 
@@ -152,7 +216,8 @@ export default async function PhotoPage({ params }: Props) {
               marginTop: 20,
             }}
           >
-            Individual voter names and scores are only visible to the photo owner.
+            Individual voter names and scores are only visible to the photo
+            owner.
           </p>
         </div>
       </div>
