@@ -1,7 +1,9 @@
-
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { headers } from "next/headers";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { finalizeCompetition } from "@/lib/competition";
 import CompetitionClient from "./competition-client";
 
 export default async function CompetitionPage({
@@ -10,76 +12,85 @@ export default async function CompetitionPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const supabase = await createClient();
+  const session = await auth.api.getSession({ headers: await headers() });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  await finalizeCompetition(slug);
 
-  const { data: competition, error } = await supabase
-    .from("competitions")
-    .select("*")
-    .eq("slug", slug)
-    .maybeSingle();
+  const competition = await prisma.competition.findUnique({
+    where: { slug },
+    include: {
+      entries: {
+        include: {
+          photo: { select: { id: true, imageUrl: true, caption: true } },
+          user: { select: { id: true, displayName: true, username: true } },
+          ratings: { select: { score: true } },
+        },
+      },
+    },
+  });
 
-  if (error || !competition) notFound();
+  if (!competition) notFound();
 
-  // Calling the results function also finalizes an expired competition.
-  const { data: results, error: resultsError } = await supabase.rpc(
-    "get_competition_results",
-    { p_slug: slug }
-  );
-
-  if (resultsError) {
-    console.error("COMPETITION RESULTS ERROR:", resultsError);
-  }
-
-  const { data: entries, error: entriesError } = await supabase
-    .from("competition_entries")
-    .select("user_id,photo_id")
-    .eq("competition_id", competition.id);
-
-  if (entriesError) {
-    console.error("COMPETITION ENTRIES ERROR:", entriesError);
-  }
-
-  const entryRows = entries || [];
-  const photoIds = entryRows.map((entry) => entry.photo_id);
-  const userIds = entryRows.map((entry) => entry.user_id);
-
-  const [{ data: photos }, { data: profiles }] = await Promise.all([
-    photoIds.length
-      ? supabase
-          .from("photos")
-          .select("id,image_url,caption")
-          .in("id", photoIds)
-      : Promise.resolve({ data: [] as any[] }),
-    userIds.length
-      ? supabase
-          .from("profiles")
-          .select("id,display_name,username")
-          .in("id", userIds)
-      : Promise.resolve({ data: [] as any[] }),
-  ]);
-
-  const competitionEntries = entryRows.map((entry) => ({
-    user_id: entry.user_id,
-    photo: photos?.find((photo) => photo.id === entry.photo_id) || null,
-    profile:
-      profiles?.find((profile) => profile.id === entry.user_id) || null,
+  const entries = competition.entries.map((entry) => ({
+    user_id: entry.userId,
+    photo: entry.photo
+      ? {
+          id: entry.photo.id,
+          image_url: entry.photo.imageUrl,
+          caption: entry.photo.caption,
+        }
+      : null,
+    profile: {
+      display_name: entry.user.displayName,
+      username: entry.user.username,
+    },
   }));
 
-  let myPhotos: any[] = [];
+  const results = {
+    entries: competition.entries.map((entry) => {
+      const count = entry.ratings.length;
+      const total = entry.ratings.reduce((sum, rating) => sum + rating.score, 0);
+      return {
+        user_id: entry.userId,
+        average_score: count ? total / count : 0,
+        rating_count: count,
+      };
+    }),
+  };
 
-  if (user && competition.status === "pending" && user.id === competition.opponent_id) {
-    const { data } = await supabase
-      .from("photos")
-      .select("id,image_url,caption")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false });
+  let myPhotos: { id: string; image_url: string; caption: string | null }[] = [];
 
-    myPhotos = data || [];
+  if (
+    session?.user?.id &&
+    competition.status === "pending" &&
+    session.user.id === competition.opponentId
+  ) {
+    const photos = await prisma.photo.findMany({
+      where: {
+        userId: session.user.id,
+        moderationStatus: "approved",
+      },
+      select: { id: true, imageUrl: true, caption: true },
+      orderBy: { createdAt: "desc" },
+    });
+
+    myPhotos = photos.map((photo) => ({
+      id: photo.id,
+      image_url: photo.imageUrl,
+      caption: photo.caption,
+    }));
   }
+
+  const competitionData = {
+    id: competition.id,
+    slug: competition.slug,
+    creator_id: competition.creatorId,
+    opponent_id: competition.opponentId,
+    status: competition.status,
+    starts_at: competition.startsAt?.toISOString() || null,
+    ends_at: competition.endsAt?.toISOString() || null,
+    winner_id: competition.winnerId,
+  };
 
   return (
     <main className="shell">
@@ -94,14 +105,13 @@ export default async function CompetitionPage({
         </nav>
 
         <CompetitionClient
-          competition={competition}
-          entries={competitionEntries}
+          competition={competitionData}
+          entries={entries}
           results={results}
-          currentUserId={user?.id || null}
+          currentUserId={session?.user?.id || null}
           myPhotos={myPhotos}
         />
       </div>
     </main>
   );
 }
-

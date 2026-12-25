@@ -1,0 +1,241 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Better Auth user + Rate My Pic profile.
+// The User model maps to the profiles table.
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  name            String
+  email           String    @unique
+  emailVerified   Boolean   @default(false) @map("email_verified")
+  image           String?
+  displayName     String    @default("Member") @map("display_name")
+  username        String?   @unique
+  role            String    @default("user")
+  accountStatus   String    @default("active") @map("account_status")
+  statusReason    String?   @map("status_reason")
+  statusUpdatedAt DateTime? @map("status_updated_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions           Session[]
+  accounts           Account[]
+  photos             Photo[]
+  ratings            Rating[]
+  competitionEntries CompetitionEntry[]
+  competitionRatings CompetitionRating[] @relation("CompetitionVoter")
+
+  createdCompetitions  Competition[] @relation("CompetitionCreator")
+  receivedCompetitions Competition[] @relation("CompetitionOpponent")
+  wonCompetitions      Competition[] @relation("CompetitionWinner")
+
+  submittedReports Report[] @relation("ReportReporter")
+  reportedUsers    Report[] @relation("ReportedUser")
+  reviewedReports  Report[] @relation("ReportReviewer")
+
+  updatedSettings PlatformSetting[]
+  adminLogs       AdminLog[]
+
+  @@map("profiles")
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  token     String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(uuid()) @db.Uuid
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  userId                String    @map("user_id") @db.Uuid
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(6)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at") @db.Timestamptz(6)
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @default(uuid()) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+model Photo {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  imageUrl           String   @map("image_url")
+  cloudinaryPublicId String?  @map("cloudinary_public_id")
+  caption            String?
+  slug               String   @unique
+  moderationStatus   String   @default("approved") @map("moderation_status")
+  moderationReason   String?  @map("moderation_reason")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ratings            Rating[]
+  competitionEntries CompetitionEntry[]
+  reports            Report[]
+
+  @@index([userId])
+  @@index([moderationStatus])
+  @@map("photos")
+}
+
+model Rating {
+  id        String   @id @default(uuid()) @db.Uuid
+  photoId   String   @map("photo_id") @db.Uuid
+  raterId   String   @map("rater_id") @db.Uuid
+  score     Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  photo Photo @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  rater User  @relation(fields: [raterId], references: [id], onDelete: Cascade)
+
+  @@unique([photoId, raterId])
+  @@index([photoId])
+  @@index([raterId])
+  @@map("ratings")
+}
+
+model Competition {
+  id         String    @id @default(uuid()) @db.Uuid
+  slug       String    @unique
+  creatorId  String    @map("creator_id") @db.Uuid
+  opponentId String    @map("opponent_id") @db.Uuid
+  status     String    @default("pending")
+  startsAt   DateTime? @map("starts_at") @db.Timestamptz(6)
+  endsAt     DateTime? @map("ends_at") @db.Timestamptz(6)
+  winnerId   String?   @map("winner_id") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  creator  User  @relation("CompetitionCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  opponent User  @relation("CompetitionOpponent", fields: [opponentId], references: [id], onDelete: Cascade)
+  winner   User? @relation("CompetitionWinner", fields: [winnerId], references: [id], onDelete: SetNull)
+
+  entries CompetitionEntry[]
+  ratings CompetitionRating[]
+  reports Report[]
+
+  @@index([creatorId])
+  @@index([opponentId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("competitions")
+}
+
+model CompetitionEntry {
+  id            String   @id @default(uuid()) @db.Uuid
+  competitionId String   @map("competition_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  photoId       String   @map("photo_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  competition Competition         @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  photo       Photo               @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  ratings     CompetitionRating[]
+
+  @@unique([competitionId, userId])
+  @@index([photoId])
+  @@map("competition_entries")
+}
+
+model CompetitionRating {
+  id            String   @id @default(uuid()) @db.Uuid
+  competitionId String   @map("competition_id") @db.Uuid
+  entryUserId   String   @map("entry_user_id") @db.Uuid
+  raterId       String   @map("rater_id") @db.Uuid
+  score         Int
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  competition Competition      @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  entry       CompetitionEntry @relation(fields: [competitionId, entryUserId], references: [competitionId, userId], onDelete: Cascade)
+  rater       User             @relation("CompetitionVoter", fields: [raterId], references: [id], onDelete: Cascade)
+
+  @@unique([competitionId, entryUserId, raterId])
+  @@index([raterId])
+  @@map("competition_ratings")
+}
+
+model Report {
+  id             String   @id @default(uuid()) @db.Uuid
+  reporterId     String?  @map("reporter_id") @db.Uuid
+  reportedUserId String?  @map("reported_user_id") @db.Uuid
+  photoId        String?  @map("photo_id") @db.Uuid
+  competitionId  String?  @map("competition_id") @db.Uuid
+  category       String
+  description    String
+  status         String   @default("open")
+  adminNotes     String?  @map("admin_notes")
+  reviewedBy     String?  @map("reviewed_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  reporter     User?        @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  reportedUser User?        @relation("ReportedUser", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  photo        Photo?       @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  competition  Competition? @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  reviewer     User?        @relation("ReportReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("reports")
+}
+
+model PlatformSetting {
+  id        String   @id
+  value     Json     @default("{}")
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  updater User? @relation(fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@map("platform_settings")
+}
+
+model AdminLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  adminId    String?  @map("admin_id") @db.Uuid
+  action     String
+  targetType String?  @map("target_type")
+  targetId   String?  @map("target_id")
+  details    Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  admin User? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@map("admin_logs")
+}

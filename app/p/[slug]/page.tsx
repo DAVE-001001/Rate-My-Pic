@@ -1,89 +1,46 @@
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/server";
+import { headers } from "next/headers";
 import Link from "next/link";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
 import RatePhoto from "./rate";
 
 type Props = {
   params: Promise<{ slug: string }>;
 };
 
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!url || !key) {
-    throw new Error("Missing Supabase production environment variables.");
-  }
-
-  return createSupabaseClient(url, key, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
-}
-
 async function getPhoto(slug: string) {
   try {
-    const sb = getAdminClient();
-
-    // Fetch the photo without joining profiles.
-    const { data: photo, error } = await sb
-      .from("photos")
-      .select("id,image_url,caption,slug,user_id")
-      .eq("slug", slug)
-      .maybeSingle();
-
-    if (error) {
-      console.error("PUBLIC PHOTO LOOKUP ERROR:", error.message);
-      return null;
-    }
-
-    if (!photo) {
-      console.error("PHOTO SLUG NOT FOUND:", slug);
-      return null;
-    }
-
-    // Fetch the owner's profile separately.
-    const { data: profile, error: profileError } = await sb
-      .from("profiles")
-      .select("display_name,username")
-      .eq("id", photo.user_id)
-      .maybeSingle();
-
-    if (profileError) {
-      console.error("PHOTO OWNER PROFILE ERROR:", profileError.message);
-    }
-
-    return {
-      ...photo,
-      profiles: profile,
-    };
+    return await prisma.photo.findUnique({
+      where: { slug },
+      include: {
+        user: {
+          select: {
+            displayName: true,
+            username: true,
+          },
+        },
+      },
+    });
   } catch (error) {
-    console.error("PHOTO PAGE ERROR:", error);
+    console.error("PUBLIC PHOTO LOOKUP ERROR:", error);
     return null;
   }
 }
 
 async function getRatingSummary(photoId: string) {
   try {
-    const sb = getAdminClient();
-
-    const { data, error } = await sb.rpc("get_photo_rating_summary", {
-      photo_uuid: photoId,
+    const summary = await prisma.rating.aggregate({
+      where: { photoId },
+      _count: { _all: true },
+      _avg: { score: true },
     });
 
-    if (error) {
-      console.error("PHOTO RATING SUMMARY ERROR:", error.message);
-      return { count: 0, average: 0 };
-    }
-
     return {
-      count: Number(data?.[0]?.rating_count || 0),
-      average: Number(data?.[0]?.average_score || 0),
+      count: summary._count._all,
+      average: Number(summary._avg.score || 0),
     };
   } catch (error) {
-    console.error("RATING SUMMARY ERROR:", error);
+    console.error("PHOTO RATING SUMMARY ERROR:", error);
     return { count: 0, average: 0 };
   }
 }
@@ -101,7 +58,7 @@ export async function generateMetadata({ params }: Props) {
   }
 
   const { count, average } = await getRatingSummary(photo.id);
-  const owner = photo.profiles?.display_name || "A member";
+  const owner = photo.user.displayName || "A member";
 
   const description = count
     ? `${owner}'s photo has an average rating of ${average.toFixed(1)}/10 from ${count} ${count === 1 ? "person" : "people"}. View and rate this photo on Rate My Pic.`
@@ -117,7 +74,7 @@ export async function generateMetadata({ params }: Props) {
       siteName: "Rate My Pic",
       images: [
         {
-          url: photo.image_url,
+          url: photo.imageUrl,
           alt: `${owner}'s photo on Rate My Pic`,
         },
       ],
@@ -127,7 +84,7 @@ export async function generateMetadata({ params }: Props) {
       card: "summary_large_image" as const,
       title: `${owner}'s Photo Rating | Rate My Pic`,
       description,
-      images: [photo.image_url],
+      images: [photo.imageUrl],
     },
   };
 }
@@ -158,13 +115,8 @@ export default async function PhotoPage({ params }: Props) {
   }
 
   const { count, average } = await getRatingSummary(photo.id);
-
-  const sessionClient = await createClient();
-  const {
-    data: { user },
-  } = await sessionClient.auth.getUser();
-
-  const owner = photo.profiles?.display_name || "A member";
+  const session = await auth.api.getSession({ headers: await headers() });
+  const owner = photo.user.displayName || "A member";
 
   return (
     <main className="shell">
@@ -191,7 +143,7 @@ export default async function PhotoPage({ params }: Props) {
 
           <img
             className="photo"
-            src={photo.image_url}
+            src={photo.imageUrl}
             alt={`${owner}'s uploaded picture`}
           />
 
@@ -214,8 +166,8 @@ export default async function PhotoPage({ params }: Props) {
 
           <RatePhoto
             photoId={photo.id}
-            ownerId={photo.user_id}
-            signedIn={!!user}
+            ownerId={photo.userId}
+            signedIn={!!session?.user}
           />
 
           <p

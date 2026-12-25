@@ -4,7 +4,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { authClient } from "@/lib/auth-client";
 
 type Photo = {
   id: string;
@@ -16,7 +16,7 @@ type Photo = {
     id: string;
     score: number;
     created_at: string;
-    rater: { display_name: string; username: string } | null;
+    rater: { display_name: string; username: string | null } | null;
   }[];
 };
 
@@ -36,7 +36,6 @@ export default function DashboardClient({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const router = useRouter();
-  const sb = createClient();
 
   const total = photos.reduce((n, p) => n + p.ratings.length, 0);
 
@@ -55,8 +54,6 @@ export default function DashboardClient({
     setBusy(true);
     setMsg("");
 
-    let uploadedPath: string | null = null;
-
     try {
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
         throw new Error("Please select a JPG, PNG, or WEBP image.");
@@ -66,74 +63,40 @@ export default function DashboardClient({
         throw new Error("Image must be smaller than 5 MB.");
       }
 
-      const {
-        data: { user },
-        error: authError,
-      } = await sb.auth.getUser();
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("caption", caption.trim());
 
-      if (authError) throw new Error(authError.message);
-      if (!user) throw new Error("Please log in again.");
+      const response = await fetch("/api/competition-photo", {
+        method: "POST",
+        body: formData,
+      });
 
-      const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-      const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
+      const result = await response.json();
 
-      const { error: uploadError } = await sb.storage
-        .from("photos")
-        .upload(path, file, {
-          upsert: false,
-          contentType: file.type,
-        });
-
-      if (uploadError) {
-        throw new Error(`STORAGE UPLOAD FAILED: ${uploadError.message}`);
+      if (!response.ok) {
+        throw new Error(result.error || "Could not upload your picture.");
       }
 
-      uploadedPath = path;
-
-      const { data: publicData } = sb.storage
-        .from("photos")
-        .getPublicUrl(path);
-
-      const slug = crypto.randomUUID().slice(0, 8);
-
-      const { data: insertedPhoto, error: databaseError } = await sb
-        .from("photos")
-        .insert({
-          user_id: user.id,
-          image_url: publicData.publicUrl,
-          caption: caption.trim() || null,
-          slug,
-        })
-        .select("id,image_url,caption,slug")
-        .single();
-
-      if (databaseError) {
-        throw new Error(`DATABASE INSERT FAILED: ${databaseError.message}`);
-      }
+      const insertedPhoto = result.photo;
 
       setPhotos((current) => [
-        { ...insertedPhoto, ratings: [] },
+        {
+          id: insertedPhoto.id,
+          image_url: insertedPhoto.imageUrl,
+          caption: insertedPhoto.caption,
+          slug: insertedPhoto.slug,
+          ratings: [],
+        },
         ...current,
       ]);
 
-      uploadedPath = null;
       setFile(null);
       setCaption("");
       setMsg("Your picture is live!");
       router.refresh();
     } catch (error: any) {
       console.error("PHOTO UPLOAD ERROR:", error);
-
-      if (uploadedPath) {
-        const { error: cleanupError } = await sb.storage
-          .from("photos")
-          .remove([uploadedPath]);
-
-        if (cleanupError) {
-          console.error("IMAGE CLEANUP ERROR:", cleanupError);
-        }
-      }
-
       setMsg(error?.message || "An unexpected upload error occurred.");
     } finally {
       setBusy(false);
@@ -151,66 +114,23 @@ export default function DashboardClient({
     setMsg("");
 
     try {
-      const {
-        data: { user },
-        error: authError,
-      } = await sb.auth.getUser();
+      const response = await fetch(`/api/photos/${photo.id}`, {
+        method: "DELETE",
+      });
 
-      if (authError || !user) {
-        throw new Error("Please log in again.");
-      }
+      const result = await response.json();
 
-      // Confirm that the current user owns this picture.
-      const { data: ownedPhoto, error: checkError } = await sb
-        .from("photos")
-        .select("id,image_url")
-        .eq("id", photo.id)
-        .eq("user_id", user.id)
-        .single();
-
-      if (checkError || !ownedPhoto) {
-        throw new Error("You cannot delete this picture.");
-      }
-
-      const marker = "/storage/v1/object/public/photos/";
-      const imagePart = ownedPhoto.image_url.split(marker)[1];
-
-      if (!imagePart) {
-        throw new Error("Could not identify the uploaded image.");
-      }
-
-      const imagePath = decodeURIComponent(imagePart.split("?")[0]);
-
-      // Delete the database row first. RLS verifies ownership.
-      // Cascading foreign keys also delete associated ratings.
-      const { data: deletedRows, error: dbError } = await sb
-        .from("photos")
-        .delete()
-        .eq("id", photo.id)
-        .eq("user_id", user.id)
-        .select("id");
-
-      if (dbError) {
-        throw new Error(`PHOTO DATABASE DELETE FAILED: ${dbError.message}`);
-      }
-
-      if (!deletedRows || deletedRows.length === 0) {
-        throw new Error("The picture was not deleted. Please try again.");
-      }
-
-      // Remove the corresponding Storage image.
-      const { error: storageError } = await sb.storage
-        .from("photos")
-        .remove([imagePath]);
-
-      if (storageError) {
-        console.error("STORAGE CLEANUP ERROR:", storageError);
-        setMsg("Picture deleted from your account, but image cleanup failed: " + storageError.message);
-      } else {
-        setMsg("Your picture was successfully deleted.");
+      if (!response.ok) {
+        throw new Error(result.error || "Could not delete this picture.");
       }
 
       setPhotos((current) => current.filter((p) => p.id !== photo.id));
+
+      setMsg(
+        result.warning ||
+        "Your picture was successfully deleted."
+      );
+
       router.refresh();
     } catch (error: any) {
       console.error("PHOTO DELETE ERROR:", error);
@@ -221,8 +141,8 @@ export default function DashboardClient({
   }
 
   async function logout() {
-    await sb.auth.signOut();
-    router.push("/");
+    await authClient.signOut();
+    router.replace("/");
     router.refresh();
   }
 

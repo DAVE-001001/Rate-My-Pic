@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { authClient } from "@/lib/auth-client";
 
 export default function AuthForm({
   mode,
@@ -25,87 +25,68 @@ export default function AuthForm({
     setError("");
 
     try {
-      const supabase = createClient();
-
       if (mode === "signup") {
-        const { data, error } = await supabase.auth.signUp({
-          email,
+        const cleanName = name.trim();
+
+        const username =
+          cleanName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "")
+            .slice(0, 35) +
+          "-" +
+          crypto.randomUUID().slice(0, 5);
+
+        const result = await authClient.signUp.email({
+          name: cleanName,
+          email: email.trim().toLowerCase(),
           password,
-          options: {
-            data: { display_name: name },
-          },
         });
 
-        if (error) throw error;
-
-        if (!data.user || !data.session) {
-          throw new Error(
-            "Account creation did not start a session. Please ensure email confirmation is disabled in Supabase."
-          );
+        if (result.error) {
+          throw new Error(result.error.message || "Account creation failed.");
         }
 
-        if (data.user) {
-          const username =
-            name
-              .toLowerCase()
-              .trim()
-              .replace(/[^a-z0-9]+/g, "-")
-              .replace(/^-|-$/g, "") +
-            "-" +
-            data.user.id.slice(0, 5);
+        const profileResponse = await fetch("/api/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            displayName: cleanName,
+            username,
+          }),
+        });
 
-          const { error: profileError } = await supabase
-            .from("profiles")
-            .upsert({
-              id: data.user.id,
-              display_name: name,
-              username,
-            });
+        const profileResult = await profileResponse.json();
 
-          if (profileError) throw profileError;
+        if (!profileResponse.ok) {
+          throw new Error(profileResult.error || "Profile setup failed.");
         }
 
         router.replace("/dashboard");
         router.refresh();
         return;
-      } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-
-        if (error) throw error;
-
-        if (!data.user) {
-          throw new Error("Unable to identify your account.");
-        }
-
-        const { data: profile, error: profileError } = await supabase
-          .from("profiles")
-          .select("role")
-          .eq("id", data.user.id)
-          .single();
-
-        if (profileError || !profile) {
-          await supabase.auth.signOut();
-          throw new Error(
-            "Your account profile could not be verified. Please contact the administrator."
-          );
-        }
-
-        if (profile.role === "admin") {
-          router.replace("/admin");
-        } else {
-          router.replace("/dashboard");
-        }
-
-        router.refresh();
       }
+
+      const result = await authClient.signIn.email({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+
+      if (result.error) {
+        throw new Error(result.error.message || "Login failed.");
+      }
+
+      const role = (
+        result.data?.user as
+          | { role?: string }
+          | undefined
+      )?.role;
+
+      router.replace(role === "super_admin" ? "/admin" : "/dashboard");
+      router.refresh();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong."
+        err instanceof Error ? err.message : "Something went wrong."
       );
     } finally {
       setBusy(false);
@@ -120,9 +101,7 @@ export default function AuthForm({
         </Link>
 
         <h1 style={{ marginTop: 28 }}>
-          {mode === "login"
-            ? "Welcome back"
-            : "Create your account"}
+          {mode === "login" ? "Welcome back" : "Create your account"}
         </h1>
 
         <p className="muted">
@@ -168,24 +147,16 @@ export default function AuthForm({
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="At least 6 characters"
                 autoComplete={
-                  mode === "login"
-                    ? "current-password"
-                    : "new-password"
+                  mode === "login" ? "current-password" : "new-password"
                 }
                 style={{ paddingRight: 52, width: "100%" }}
               />
 
               <button
                 type="button"
-                onClick={() =>
-                  setShowPassword((current) => !current)
-                }
-                aria-label={
-                  showPassword ? "Hide password" : "Show password"
-                }
-                title={
-                  showPassword ? "Hide password" : "Show password"
-                }
+                onClick={() => setShowPassword((current) => !current)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? "Hide password" : "Show password"}
                 style={{
                   position: "absolute",
                   right: 8,
@@ -238,17 +209,14 @@ export default function AuthForm({
 
           {mode === "login" && (
             <p className="muted" style={{ fontSize: 12 }}>
-              You'll stay signed in on this device until you log out
-              or your session expires.
+              You'll stay signed in on this device until you log out or your
+              session expires.
             </p>
           )}
 
           {error && <div className="notice">{error}</div>}
 
-          <button
-            disabled={busy}
-            className="btn btn-primary full"
-          >
+          <button disabled={busy} className="btn btn-primary full">
             {busy
               ? "Please wait…"
               : mode === "login"

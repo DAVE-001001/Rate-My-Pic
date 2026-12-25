@@ -23,7 +23,6 @@ const tabs = [
   ["competitions", "Competitions"],
   ["ratings", "Ratings"],
   ["reports", "Reports"],
-  ["admins", "Administrators"],
   ["settings", "Settings"],
   ["logs", "Activity logs"],
 ];
@@ -39,12 +38,6 @@ export default function AdminPanel({ adminName }: { adminName: string }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-
-  const [newAdmin, setNewAdmin] = useState({
-    display_name: "",
-    email: "",
-    password: "",
-  });
 
   const [settings, setSettings] = useState<Record<string, any>>({
     platform: { platform_name: "Rate My Pic", maintenance_mode: false },
@@ -133,16 +126,6 @@ export default function AdminPanel({ adminName }: { adminName: string }) {
         .join(" ").toLowerCase().includes(q)
     );
   }, [data, search]);
-
-  async function createAdmin(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const ok = await send("POST", {
-      action: "create_admin",
-      ...newAdmin,
-    }, "Administrator account created.");
-
-    if (ok) setNewAdmin({ display_name: "", email: "", password: "" });
-  }
 
   function metric(label: string, value: number | undefined) {
     return (
@@ -244,7 +227,7 @@ export default function AdminPanel({ adminName }: { adminName: string }) {
               <div className="cards">
                 {metric("Total accounts", data.stats.accounts)}
                 {metric("Regular members", data.stats.users)}
-                {metric("Administrators", data.stats.admins)}
+                {metric("Super admin accounts", data.stats.admins)}
                 {metric("Uploaded photos", data.stats.photos)}
                 {metric("Ratings submitted", data.stats.ratings)}
                 {metric("Competitions", data.stats.competitions)}
@@ -400,49 +383,6 @@ export default function AdminPanel({ adminName }: { adminName: string }) {
                   </div>
                 ))}
                 {filteredReports.length === 0 && <p className="muted">No reports found.</p>}
-              </div>
-            </>
-          )}
-
-          {data && tab === "admins" && (
-            <>
-              {sectionTitle("Administrator management", "Create trusted administrator accounts and manage existing roles.")}
-              <div className="card" style={{ maxWidth: 650, marginBottom: 22 }}>
-                <h3>Create administrator</h3>
-                <form onSubmit={createAdmin}>
-                  <label className="field">Display name
-                    <input required value={newAdmin.display_name} onChange={(e) => setNewAdmin({ ...newAdmin, display_name: e.target.value })} />
-                  </label>
-                  <label className="field">Email
-                    <input required type="email" value={newAdmin.email} onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })} />
-                  </label>
-                  <label className="field">Temporary password (minimum 12 characters)
-                    <input required minLength={12} type="password" autoComplete="new-password" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} />
-                  </label>
-                  <button disabled={busy} className="btn btn-primary">Create administrator</button>
-                  <p className="muted">Use a unique password. Share credentials securely and ask the new administrator to change their password after signing in.</p>
-                </form>
-              </div>
-              <div className="card" style={{ overflowX: "auto" }}>
-                <h3>Current administrators</h3>
-                <table className="table">
-                  <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Joined</th><th>Action</th></tr></thead>
-                  <tbody>
-                    {data.profiles.filter((p) => p.role === "admin").map((p) => (
-                      <tr key={p.id}>
-                        <td>{p.display_name}</td><td>{p.email}</td><td>{p.account_status}</td><td>{date(p.created_at)}</td>
-                        <td>
-                          {p.id !== data.profiles.find((x) => x.email === adminName)?.id &&
-                            actionButton("Remove admin role", () => {
-                              if (window.confirm("Change this administrator into a regular member?")) {
-                                void send("PATCH", { action: "admin_role", user_id: p.id, role: "user" }, "Administrator role removed.");
-                              }
-                            }, true)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             </>
           )}
