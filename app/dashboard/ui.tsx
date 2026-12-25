@@ -295,7 +295,9 @@ export default function DashboardClient({
                         onClick={async () => {
                           const shareUrl = `${window.location.origin}/p/${p.slug}`;
                           const shareText =
-                            `My picture scored ${count ? score.toFixed(1) : "No ratings yet"}/10 from ${count} ${count === 1 ? "person" : "people"} on Rate My Pic!\nRate my picture here: ${shareUrl}`;
+                            count > 0
+                              ? `My picture scored ${score.toFixed(1)}/10 from ${count} ${count === 1 ? "person" : "people"} on Rate My Pic!\nRate my picture here: ${shareUrl}`
+                              : `Rate my picture here: ${shareUrl}`;
 
                           try {
                             if (navigator.share) {
